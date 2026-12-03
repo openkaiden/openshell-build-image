@@ -1,34 +1,44 @@
 {
   "_license": "Copyright (C) 2026 Red Hat, Inc. SPDX-License-Identifier: Apache-2.0",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "platforms": {
     "linux-x86_64": [
       {
         "asset": "openshell-x86_64-unknown-linux-musl",
         "binary": "openshell",
-        "sha256": "2467a09d839bb9af43bf1d649d72e77e596578cbd8e567b6e55a0c504c222f5f"
+        "sha256": "2e967c253b3dcd1a2e8a46d1fba87204e47959c3afa4bea5bd53d48e57481c00"
       },
       {
         "asset": "openshell-gateway-x86_64-unknown-linux-gnu",
         "binary": "openshell-gateway",
-        "sha256": "2d609a3fa586aacdd29834f66379bb6ec565549a6dc572285115d2c129d078ac"
+        "sha256": "c8b298875cbcdaaf35227e081194db21ad65944e5da2814f31c1583d563a9b2a"
+      },
+      {
+        "asset": "openshell-driver-docker-x86_64-unknown-linux-gnu",
+        "binary": "openshell-driver-docker",
+        "sha256": "41b1c9097b5010d5936858514244eb094109e8bf2f14bb32531b4cbbe2168ba0"
+      },
+      {
+        "asset": "openshell-driver-podman-x86_64-unknown-linux-gnu",
+        "binary": "openshell-driver-podman",
+        "sha256": "a03a30fff93c214bd032d9f198c9b2da508ceb3930867121bbf9b8a22e25ea87"
       }
     ],
     "macos-arm64": [
       {
         "asset": "openshell-aarch64-apple-darwin",
         "binary": "openshell",
-        "sha256": "52ec0b11a183e69086d048c1dfd921a424e2c23617647d9df3e5938df3bf3caa"
+        "sha256": "084df6eccc025af3ff73e9cb8adad6f8e0af87d2e5fb27756fe8595b70a0fcb8"
       },
       {
         "asset": "openshell-gateway-aarch64-apple-darwin",
         "binary": "openshell-gateway",
-        "sha256": "57b40e9b9cdbf609aa209a0fdc2a5bf8a9c8116437bc1e6a288835b6d435e66b"
+        "sha256": "2c3652b46acc7a6b57938dcc72344677225cf91b8c1ce17bcee1870f3fe2b05a"
       },
       {
         "asset": "openshell-driver-vm-aarch64-apple-darwin",
         "binary": "openshell-driver-vm",
-        "sha256": "509c68527483cedf6d4fc2459ad849b161b4630fde2dbde3aaa16bfbf9bfe563"
+        "sha256": "9b0f39817a8367201cc088741bed606e8b25783b596fc095739f2243b083bc04"
       }
     ]
   }
