@@ -80,12 +80,16 @@ jobs:
 
           linux_cli_file="openshell-x86_64-unknown-linux-musl.tar.gz"
           linux_gateway_file="openshell-gateway-x86_64-unknown-linux-gnu.tar.gz"
+          linux_docker_driver_file="openshell-driver-docker-x86_64-unknown-linux-gnu.tar.gz"
+          linux_podman_driver_file="openshell-driver-podman-x86_64-unknown-linux-gnu.tar.gz"
           macos_cli_file="openshell-aarch64-apple-darwin.tar.gz"
           macos_gateway_file="openshell-gateway-aarch64-apple-darwin.tar.gz"
           macos_driver_file="openshell-driver-vm-aarch64-apple-darwin.tar.gz"
 
           linux_cli_sha=$(checksum "$linux_cli_file" "$cli_checksums")
           linux_gateway_sha=$(checksum "$linux_gateway_file" "$gateway_checksums")
+          linux_docker_driver_sha=$(checksum "$linux_docker_driver_file" "$cli_checksums")
+          linux_podman_driver_sha=$(checksum "$linux_podman_driver_file" "$cli_checksums")
           macos_cli_sha=$(checksum "$macos_cli_file" "$cli_checksums")
           macos_gateway_sha=$(checksum "$macos_gateway_file" "$gateway_checksums")
           macos_driver_sha=$(checksum "$macos_driver_file" "$cli_checksums")
@@ -96,6 +100,8 @@ jobs:
             --arg version "$VERSION" \
             --arg linux_cli_sha "$linux_cli_sha" \
             --arg linux_gateway_sha "$linux_gateway_sha" \
+            --arg linux_docker_driver_sha "$linux_docker_driver_sha" \
+            --arg linux_podman_driver_sha "$linux_podman_driver_sha" \
             --arg macos_cli_sha "$macos_cli_sha" \
             --arg macos_gateway_sha "$macos_gateway_sha" \
             --arg macos_driver_sha "$macos_driver_sha" \
@@ -113,6 +119,16 @@ jobs:
                     "asset": "openshell-gateway-x86_64-unknown-linux-gnu",
                     "binary": "openshell-gateway",
                     "sha256": $linux_gateway_sha
+                  },
+                  {
+                    "asset": "openshell-driver-docker-x86_64-unknown-linux-gnu",
+                    "binary": "openshell-driver-docker",
+                    "sha256": $linux_docker_driver_sha
+                  },
+                  {
+                    "asset": "openshell-driver-podman-x86_64-unknown-linux-gnu",
+                    "binary": "openshell-driver-podman",
+                    "sha256": $linux_podman_driver_sha
                   }
                 ],
                 "macos-arm64": [

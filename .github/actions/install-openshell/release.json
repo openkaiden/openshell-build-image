@@ -12,6 +12,16 @@
         "asset": "openshell-gateway-x86_64-unknown-linux-gnu",
         "binary": "openshell-gateway",
         "sha256": "c8b298875cbcdaaf35227e081194db21ad65944e5da2814f31c1583d563a9b2a"
+      },
+      {
+        "asset": "openshell-driver-docker-x86_64-unknown-linux-gnu",
+        "binary": "openshell-driver-docker",
+        "sha256": "41b1c9097b5010d5936858514244eb094109e8bf2f14bb32531b4cbbe2168ba0"
+      },
+      {
+        "asset": "openshell-driver-podman-x86_64-unknown-linux-gnu",
+        "binary": "openshell-driver-podman",
+        "sha256": "a03a30fff93c214bd032d9f198c9b2da508ceb3930867121bbf9b8a22e25ea87"
       }
     ],
     "macos-arm64": [
