@@ -103,10 +103,13 @@ for library in "$krun" "$firmware"; do
     done < <(otool -L "$library" | tail -n +3)
 done
 
-cp "$krun" "$firmware" "$output/"
-cp "$krun_source/LICENSE" "$output/notices/libkrun-LICENSE"
-cp "$fw_source"/LICENSE-* "$output/notices/"
-cat > "$output/notices/SOURCES.txt" <<EOF
+staging=$(mktemp -d "$output/.staging.XXXXXXXX")
+trap 'rm -rf "$work" "$staging"' EXIT
+mkdir "$staging/notices"
+cp "$krun" "$firmware" "$staging/"
+cp "$krun_source/LICENSE" "$staging/notices/libkrun-LICENSE"
+cp "$fw_source"/LICENSE-* "$staging/notices/"
+cat > "$staging/notices/SOURCES.txt" <<EOF
 libkrun v$LIBKRUN_VERSION
 $krun_url
 SHA-256 $LIBKRUN_SHA256
@@ -121,7 +124,12 @@ $kernel_url
 https://github.com/libkrun/linux/archive/refs/tags/v$LIBKRUNFW_VERSION-$KERNEL_VERSION.tar.gz
 EOF
 (
-    cd "$output"
+    cd "$staging"
     shasum -a 256 libkrun.dylib libkrunfw.5.dylib notices/* > bundle.sha256
     printf '%s\n' "$build_key" > .build-key
 )
+
+# Renames stay on the output filesystem, so Cargo always reads complete files.
+mv -f "$staging/libkrun.dylib" "$staging/libkrunfw.5.dylib" "$output/"
+mv -f "$staging"/notices/* "$output/notices/"
+mv -f "$staging/bundle.sha256" "$staging/.build-key" "$output/"
