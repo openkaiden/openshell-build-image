@@ -205,6 +205,13 @@ jobs:
           PY
           done
 
+      - name: Upload tested VM binary
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: openshell-build-image-vm-aarch64-apple-darwin
+          path: target/release/openshell-build-image
+          if-no-files-found: error
+
       # This runner is someone's own machine, and the exported rootfs is a few
       # hundred MB. Do not leave it lying around, even when the job fails.
       # That includes the build rootfs the binary unpacked for itself, which
