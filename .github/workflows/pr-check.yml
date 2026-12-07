@@ -53,6 +53,12 @@ jobs:
       - name: Test
         run: cargo test --workspace
 
+      - name: Check the VM feature on Linux without staged libraries
+        if: matrix.os == 'ubuntu-26.04'
+        run: cargo check --locked --workspace --features vm
+        env:
+          OPENSHELL_BUILD_IMAGE_VM_RUNTIME_DIR: ${{ runner.temp }}/unstaged-vm-runtime
+
       - name: Install cargo-llvm-cov
         if: matrix.os == 'ubuntu-26.04'
         uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16

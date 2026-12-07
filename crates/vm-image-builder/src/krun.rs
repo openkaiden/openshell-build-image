@@ -37,16 +37,16 @@
 //! [`check_single_threaded`]: crate::check_single_threaded
 
 use std::ffi::CString;
+use std::io;
 use std::os::raw::c_char;
+use std::path::Path;
 use std::ptr;
 
-use krun_sys::{
-    krun_add_virtiofs, krun_create_ctx, krun_set_exec, krun_set_log_level, krun_set_vm_config,
-    krun_set_workdir, krun_start_enter,
-};
+use libloading::os::unix::{Library, RTLD_GLOBAL, RTLD_LOCAL, RTLD_NOW};
 
 use crate::{
     TAG_CONTEXT, TAG_OUTPUT, TAG_ROOT, VM_BUILD_SCRIPT, VM_DNS_ENV, VmBuild, VmBuildError,
+    embedded_runtime::{self, LIBKRUN, LIBKRUNFW},
 };
 
 /// Child exit code when VM configuration failed before boot.
@@ -62,11 +62,79 @@ const KRUN_LOG_LEVEL_TRACE: u32 = 5;
 /// be found without this.
 const VM_PATH: &str = "PATH=/bin:/usr/bin:/usr/local/bin:/sbin:/usr/sbin";
 
+// C signatures from include/libkrun.h in the release pinned in runtime/pins.env.
+type SetExec =
+    unsafe extern "C" fn(u32, *const c_char, *const *const c_char, *const *const c_char) -> i32;
+
+struct Krun {
+    add_virtiofs: unsafe extern "C" fn(u32, *const c_char, *const c_char) -> i32,
+    create_ctx: unsafe extern "C" fn() -> i32,
+    set_exec: SetExec,
+    set_log_level: unsafe extern "C" fn(u32) -> i32,
+    set_vm_config: unsafe extern "C" fn(u32, u8, u32) -> i32,
+    set_workdir: unsafe extern "C" fn(u32, *const c_char) -> i32,
+    start_enter: unsafe extern "C" fn(u32) -> i32,
+    _library: Library,
+    _firmware: Library,
+}
+
+impl Krun {
+    fn load(runtime_dir: &Path) -> Result<Self, VmBuildError> {
+        let firmware_path = runtime_dir.join(LIBKRUNFW);
+        let library_path = runtime_dir.join(LIBKRUN);
+        // Preloading the firmware registers its install name with dyld before
+        // libkrun opens it by that name. Both handles outlive the child.
+        let firmware = open_library(&firmware_path, RTLD_GLOBAL)?;
+        let library = open_library(&library_path, RTLD_LOCAL)?;
+        // SAFETY: The field types match the C signatures in the pinned header.
+        // The owning handles keep the function pointers valid.
+        unsafe {
+            Ok(Self {
+                add_virtiofs: load_symbol(&library, &library_path, "krun_add_virtiofs")?,
+                create_ctx: load_symbol(&library, &library_path, "krun_create_ctx")?,
+                set_exec: load_symbol(&library, &library_path, "krun_set_exec")?,
+                set_log_level: load_symbol(&library, &library_path, "krun_set_log_level")?,
+                set_vm_config: load_symbol(&library, &library_path, "krun_set_vm_config")?,
+                set_workdir: load_symbol(&library, &library_path, "krun_set_workdir")?,
+                start_enter: load_symbol(&library, &library_path, "krun_start_enter")?,
+                _library: library,
+                _firmware: firmware,
+            })
+        }
+    }
+}
+
+fn open_library(path: &Path, visibility: libc::c_int) -> Result<Library, VmBuildError> {
+    // SAFETY: The private cache was verified against the embedded libraries.
+    unsafe { Library::open(Some(path), RTLD_NOW | visibility) }.map_err(|err| VmBuildError::Path {
+        what: "load VM library",
+        path: path.to_path_buf(),
+        source: io::Error::other(err),
+    })
+}
+
+/// The caller supplies the C signature declared by the pinned libkrun header
+/// and holds the owning library handle for every use of the returned pointer.
+unsafe fn load_symbol<T: Copy>(
+    library: &Library,
+    path: &Path,
+    name: &str,
+) -> Result<T, VmBuildError> {
+    unsafe { library.get(name.as_bytes()) }
+        .map(|symbol| *symbol)
+        .map_err(|err| VmBuildError::Path {
+            what: "resolve symbol in VM library",
+            path: path.to_path_buf(),
+            source: io::Error::other(format!("{name}: {err}")),
+        })
+}
+
 /// Boots a microVM for `build` and waits for it to finish.
 pub fn run(build: &VmBuild) -> Result<(), VmBuildError> {
     // Everything fallible that can be done on the host is done here, before the
     // fork, so failures surface as ordinary errors.
     let args = Args::new(build)?;
+    let krun = Krun::load(&embedded_runtime::ensure_extracted()?)?;
 
     // The fork below is only sound in a single-threaded process. Checking it
     // here — rather than trusting the caller — turns what would otherwise be a
@@ -81,7 +149,7 @@ pub fn run(build: &VmBuild) -> Result<(), VmBuildError> {
         0 => {
             // Child. `enter_vm` never returns: either libkrun exits with the
             // workload's status, or we exit with a sentinel code.
-            let code = enter_vm(&args, build.cpus, build.memory_mib);
+            let code = enter_vm(&krun, &args, build.cpus, build.memory_mib);
             // SAFETY: `_exit` skips atexit handlers and buffer flushes, which
             // belong to the parent's copy of the runtime, not ours.
             unsafe { libc::_exit(code) }
@@ -129,17 +197,17 @@ fn wait_for(pid: libc::pid_t) -> Result<(), VmBuildError> {
 
 /// Configures and enters the microVM. Returns only on failure, with the exit
 /// code the child should use.
-fn enter_vm(args: &Args, cpus: u8, memory_mib: u32) -> i32 {
+fn enter_vm(krun: &Krun, args: &Args, cpus: u8, memory_mib: u32) -> i32 {
     if log::log_enabled!(log::Level::Debug) {
         // SAFETY: sets a global log level; valid to call before any context exists.
-        unsafe { krun_set_log_level(KRUN_LOG_LEVEL_TRACE) };
+        unsafe { (krun.set_log_level)(KRUN_LOG_LEVEL_TRACE) };
     }
 
     // SAFETY: every pointer below comes from a `CString` owned by `args`, which
     // outlives this call. `krun_set_exec` stores the argv/envp pointers, and
     // `krun_start_enter` consumes the context built from them.
     unsafe {
-        let ctx = krun_create_ctx();
+        let ctx = (krun.create_ctx)();
         if ctx < 0 {
             eprintln!("libkrun: krun_create_ctx failed (code {ctx})");
             return EXIT_SETUP_FAILED;
@@ -149,24 +217,24 @@ fn enter_vm(args: &Args, cpus: u8, memory_mib: u32) -> i32 {
         let steps: [(&str, i32); 6] = [
             (
                 "krun_set_vm_config",
-                krun_set_vm_config(ctx, cpus, memory_mib),
+                (krun.set_vm_config)(ctx, cpus, memory_mib),
             ),
             // TAG_ROOT is KRUN_FS_ROOT_TAG — the bundled kernel mounts it as /.
             (
                 "krun_add_virtiofs(root)",
-                krun_add_virtiofs(ctx, args.tag_root.as_ptr(), args.rootfs.as_ptr()),
+                (krun.add_virtiofs)(ctx, args.tag_root.as_ptr(), args.rootfs.as_ptr()),
             ),
             (
                 "krun_add_virtiofs(context)",
-                krun_add_virtiofs(ctx, args.tag_context.as_ptr(), args.context.as_ptr()),
+                (krun.add_virtiofs)(ctx, args.tag_context.as_ptr(), args.context.as_ptr()),
             ),
             (
                 "krun_add_virtiofs(output)",
-                krun_add_virtiofs(ctx, args.tag_output.as_ptr(), args.output_dir.as_ptr()),
+                (krun.add_virtiofs)(ctx, args.tag_output.as_ptr(), args.output_dir.as_ptr()),
             ),
             (
                 "krun_set_workdir",
-                krun_set_workdir(ctx, args.workdir.as_ptr()),
+                (krun.set_workdir)(ctx, args.workdir.as_ptr()),
             ),
             {
                 // The kernel's shebang handling supplies the script path as
@@ -186,7 +254,7 @@ fn enter_vm(args: &Args, cpus: u8, memory_mib: u32) -> i32 {
                 let envp: [*const c_char; 3] = [args.path_env.as_ptr(), dns, ptr::null()];
                 (
                     "krun_set_exec",
-                    krun_set_exec(ctx, args.exec.as_ptr(), argv.as_ptr(), envp.as_ptr()),
+                    (krun.set_exec)(ctx, args.exec.as_ptr(), argv.as_ptr(), envp.as_ptr()),
                 )
             },
         ];
@@ -198,7 +266,7 @@ fn enter_vm(args: &Args, cpus: u8, memory_mib: u32) -> i32 {
             }
         }
 
-        let ret = krun_start_enter(ctx);
+        let ret = (krun.start_enter)(ctx);
         // Only reached when libkrun rejected the configuration; on success it
         // exits the process itself with the workload's status.
         eprintln!("libkrun: krun_start_enter failed (code {ret})");

@@ -14,10 +14,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 #
-# Shortcuts for the things that take more than one command, which on this
-# project means everything to do with `--runtime vm`: it needs four
-# environment variables, an embedded root filesystem, and a signature that
-# every rebuild throws away.
+# The VM targets stage the embedded libraries and sign the binary for
+# Hypervisor.framework. These steps run on Apple Silicon.
 #
 # Targets come in pairs: build / build-vm, run / run-vm, check / check-vm.
 # The -vm half compiles the libkrun FFI code, which the default feature set
@@ -26,19 +24,11 @@
 BINARY := target/release/openshell-build-image
 VM_ROOTFS_DIR := vm-rootfs
 VM_ROOTFS_ARCHIVE := $(CURDIR)/vm-rootfs.tar
-BREW_PREFIX := $(shell brew --prefix 2>/dev/null)
+OPENSHELL_BUILD_IMAGE_VM_RUNTIME_DIR ?= $(CURDIR)/target/vm-runtime
+VM_RUNTIME_ENV := OPENSHELL_BUILD_IMAGE_VM_RUNTIME_DIR="$(OPENSHELL_BUILD_IMAGE_VM_RUNTIME_DIR)"
 
 # Runtime for `make run`. The vm one has a target of its own.
 RUNTIME ?= podman
-
-# krun-sys generates its bindings with bindgen, which needs Homebrew libclang.
-LIBCLANG_PATH := $(BREW_PREFIX)/opt/llvm/lib
-
-# Everything that compiles the FFI code needs these: bindgen has to find
-# libclang, and the linker has to find libkrun through pkg-config.
-VM_ENV := LIBCLANG_PATH="$(LIBCLANG_PATH)" \
-	DYLD_FALLBACK_LIBRARY_PATH="$(LIBCLANG_PATH):$(BREW_PREFIX)/lib" \
-	PKG_CONFIG_PATH="$(BREW_PREFIX)/lib/pkgconfig"
 
 # Embed the rootfs when one has been built. Without it the binary still
 # compiles, and then needs --vm-rootfs at run time.
@@ -49,8 +39,9 @@ endif
 .PHONY: help
 help:
 	@echo "build              Build the binary"
-	@echo "build-vm           Build with VM support and sign it, embedding the"
-	@echo "                   rootfs from '$(notdir $(VM_ROOTFS_ARCHIVE))' when there is one"
+	@echo "build-vm           Embed libkrun and sign the VM-enabled binary"
+	@echo "                   Embeds '$(notdir $(VM_ROOTFS_ARCHIVE))' when available"
+	@echo "stage-vm-runtime   Build the pinned libkrun and firmware libraries"
 	@echo "build-vm-rootfs    Build the root filesystem the build VM boots from"
 	@echo "                   (needs podman on linux/arm64)"
 	@echo ""
@@ -73,14 +64,18 @@ build:
 # Hypervisor.framework to an unsigned binary, and compiling drops the
 # signature every time.
 .PHONY: build-vm
-build-vm:
+build-vm: stage-vm-runtime
 ifeq ($(VM_ARCHIVE_ENV),)
 	@echo "note: no $(notdir $(VM_ROOTFS_ARCHIVE)) to embed — run 'make build-vm-rootfs' first, or pass --vm-rootfs when running"
 endif
-	$(VM_ARCHIVE_ENV) $(VM_ENV) cargo build --release --features vm
-	codesign --sign - --entitlements entitlements.plist --force $(BINARY)
+	$(VM_ARCHIVE_ENV) $(VM_RUNTIME_ENV) cargo build --locked --release --features vm
+	codesign --sign - --options runtime --entitlements entitlements.plist --force $(BINARY)
 	@codesign -d --entitlements :- $(BINARY) 2>/dev/null | grep -q hypervisor \
 		&& echo "signed with the hypervisor entitlement"
+
+.PHONY: stage-vm-runtime
+stage-vm-runtime:
+	$(VM_RUNTIME_ENV) bash crates/vm-image-builder/runtime/stage.sh
 
 .PHONY: build-vm-rootfs
 build-vm-rootfs:
@@ -96,9 +91,6 @@ ifndef TAG
 endif
 	$(BINARY) --runtime $(RUNTIME) --from "$(FROM)" $(ARGS) $(TAG)
 
-# libkrun opens its kernel by name at run time, and nothing points it at
-# Homebrew's directory on its own.
-#
 # The exported filesystem is a few hundred MB, so it goes under target/ rather
 # than into the working copy, where it would sit untracked.
 .PHONY: run-vm
@@ -109,7 +101,6 @@ endif
 ifndef TAG
 	$(error TAG is required: make run-vm FROM=ghcr.io/example/myproject:dev TAG=myimage:latest)
 endif
-	DYLD_LIBRARY_PATH="$(BREW_PREFIX)/lib" \
 	$(BINARY) --runtime vm --from "$(FROM)" $(ARGS) --vm-output target/$(subst :,-,$(subst /,-,$(TAG))).tar $(TAG)
 
 # --workspace because a plain `cargo test` runs only the root package, which
@@ -122,8 +113,9 @@ check:
 
 .PHONY: check-vm
 check-vm:
-	$(VM_ENV) cargo clippy --workspace --features vm -- -D warnings
-	$(VM_ENV) cargo test --workspace --features vm
+	@if [ "$$(uname -s)-$$(uname -m)" = Darwin-arm64 ]; then $(MAKE) stage-vm-runtime; fi
+	$(VM_RUNTIME_ENV) cargo clippy --locked --workspace --features vm -- -D warnings
+	$(VM_RUNTIME_ENV) cargo test --locked --workspace --features vm
 
 .PHONY: fmt
 fmt:
