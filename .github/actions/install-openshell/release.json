@@ -1,44 +1,44 @@
 {
   "_license": "Copyright (C) 2026 Red Hat, Inc. SPDX-License-Identifier: Apache-2.0",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "platforms": {
     "linux-x86_64": [
       {
         "asset": "openshell-x86_64-unknown-linux-musl",
         "binary": "openshell",
-        "sha256": "2e967c253b3dcd1a2e8a46d1fba87204e47959c3afa4bea5bd53d48e57481c00"
+        "sha256": "c7a405a031cd2900d04a6489980a01653b6adac003b821dba0d5cc0e46240b5d"
       },
       {
         "asset": "openshell-gateway-x86_64-unknown-linux-gnu",
         "binary": "openshell-gateway",
-        "sha256": "c8b298875cbcdaaf35227e081194db21ad65944e5da2814f31c1583d563a9b2a"
+        "sha256": "7bc66d05fce1f374f5d1b3a03b85ffb3feeb89a90c3caec60fed597b7577b6b5"
       },
       {
         "asset": "openshell-driver-docker-x86_64-unknown-linux-gnu",
         "binary": "openshell-driver-docker",
-        "sha256": "41b1c9097b5010d5936858514244eb094109e8bf2f14bb32531b4cbbe2168ba0"
+        "sha256": "ac78851c1913aebde0fa952266f8cdd77515b67941ed3abaa165e81fd4733efc"
       },
       {
         "asset": "openshell-driver-podman-x86_64-unknown-linux-gnu",
         "binary": "openshell-driver-podman",
-        "sha256": "a03a30fff93c214bd032d9f198c9b2da508ceb3930867121bbf9b8a22e25ea87"
+        "sha256": "e962ca10ab26b733dbbee164295d65f454513e2b256a0695e31b01300a873766"
       }
     ],
     "macos-arm64": [
       {
         "asset": "openshell-aarch64-apple-darwin",
         "binary": "openshell",
-        "sha256": "084df6eccc025af3ff73e9cb8adad6f8e0af87d2e5fb27756fe8595b70a0fcb8"
+        "sha256": "d0d13a5a7b8e7b6d9d2a51ea626325c5fbb4f061b01b822d45310346c2677041"
       },
       {
         "asset": "openshell-gateway-aarch64-apple-darwin",
         "binary": "openshell-gateway",
-        "sha256": "2c3652b46acc7a6b57938dcc72344677225cf91b8c1ce17bcee1870f3fe2b05a"
+        "sha256": "5b38d9f77a8ed0eee448dea8d2266dae0f4bbc880f6769e7604bf595c93ef6cc"
       },
       {
         "asset": "openshell-driver-vm-aarch64-apple-darwin",
         "binary": "openshell-driver-vm",
-        "sha256": "9b0f39817a8367201cc088741bed606e8b25783b596fc095739f2243b083bc04"
+        "sha256": "f1c11371e44e00e1597b40b822dfb88ef1939ec04836a08e0e515d2700f22788"
       }
     ]
   }
