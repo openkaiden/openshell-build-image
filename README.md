@@ -26,14 +26,18 @@ The VM runs its own kernel in its own process namespace and sees only three dire
 
 ### What it produces
 
-This is the one way `--runtime vm` differs from the others in its result. A container CLI leaves a tagged image in its local image store. The VM has no access to that store, so it writes a **flattened rootfs tarball** instead:
+A container CLI leaves a tagged image in its local image store. The VM writes a
+**flattened rootfs tarball** and a `<tarball>.config.json` sidecar:
 
 ```sh
 openshell-build-image --runtime vm --from ghcr.io/example/myproject:dev myimage:latest
-# -> ./myimage-latest.tar
+# -> ./myimage-latest.tar and ./myimage-latest.tar.config.json
 ```
 
-The default filename comes from `<TAG>`, with `:` and `/` replaced by `-`. Override it with `--vm-output`. Load the result into an image store yourself, or unpack it:
+The default filename comes from `<TAG>`, with `:` and `/` replaced by `-`. Override
+it with `--vm-output`. When importing the rootfs into an image store, use the
+sidecar's OCI settings to retain the default user (`config.User`) and
+environment (`config.Env`). To access the files directly, unpack the tarball:
 
 ```sh
 tar -xf myimage-latest.tar -C /path/to/rootfs
@@ -41,11 +45,8 @@ tar -xf myimage-latest.tar -C /path/to/rootfs
 
 With `--addon`, the VM selects each addon inside the guest using the base image's
 platform and, when an addon index offers multiple libc variants, its libc.
-Addons are applied in flag order. The VM writes `<tarball>.config.json` beside
-the tarball with the built image's OCI configuration, including the inherited
-`config.User` and addon `config.Env` values. Use those settings when importing
-the rootfs into an image store. The OCI configuration specifies the default
-process user and environment for the filesystem in the tarball.
+Addons are applied in flag order, and the sidecar includes their environment
+values.
 
 ```sh
 openshell-build-image --runtime vm --from myproject:dev \
@@ -54,7 +55,9 @@ openshell-build-image --runtime vm --from myproject:dev \
 # -> myimage.tar and myimage.tar.config.json
 ```
 
-A custom `--vm-rootfs` built before addon support needs to be rebuilt to include the guest resolver and Skopeo.
+Rebuild an older custom `--vm-rootfs` to export the sidecar for builds without
+addons. A root filesystem built before addon support also needs the guest
+resolver and Skopeo to apply addons.
 
 ### Requirements
 

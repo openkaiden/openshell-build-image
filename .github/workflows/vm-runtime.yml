@@ -216,6 +216,7 @@ jobs:
           for variant in fedora alpine; do
             archive="./target/openshell-vm-test-$variant-integration.tar"
             test -s "$archive"
+            test -s "$archive.config.json"
             tar -tf "$archive" > "$RUNNER_TEMP/vm-rootfs-contents.txt"
             # Match the filename without assuming where the image sets HOME.
             containerfile=$(grep -E '(^|/)Containerfile$' "$RUNNER_TEMP/vm-rootfs-contents.txt")
@@ -256,16 +257,20 @@ jobs:
               "$archive.config.json" "OSBI_TEST_VARIANT=linux-arm64-$libc"
           done
 
-      - name: Verify the VM addon build preserves a non-root user
+      - name: Verify VM builds preserve a non-root user with and without addons
         run: |
           source tests/e2e/addons/refs.sh
           # Hummingbird's arm64 builder image sets USER 65532 and HOME=/tmp.
+          # Pulling its layers directly in the plain build needs more host file descriptors.
+          ulimit -Sn 4096
           image=registry.access.redhat.com/hi/core-runtime@sha256:9e64e6716489071ad17be6f3b58f2cb3ac47763e1e4cf9cde01b1f44497bd82a
-          tag=openshell-vm-addon-nonroot:integration
-          archive=./target/openshell-vm-addon-nonroot-integration.tar
-          make run-vm FROM="$image" TAG="$tag" \
-            ARGS="-v --copy-containerfile --addon $ADDON_SINGLE_ARM64"
-          python3 - "$archive" "$image" <<'PY'
+          for variant in plain addon; do
+            args="-v --copy-containerfile"
+            if [ "$variant" = addon ]; then args="$args --addon $ADDON_SINGLE_ARM64"; fi
+            tag="openshell-vm-$variant-nonroot:integration"
+            archive="./target/openshell-vm-$variant-nonroot-integration.tar"
+            make run-vm FROM="$image" TAG="$tag" ARGS="$args"
+            python3 - "$archive" "$image" <<'PY'
           import json
           import sys
           import tarfile
@@ -278,6 +283,7 @@ jobs:
               assert saved.uid == 65532
               assert f"FROM {image} AS system" in rootfs.extractfile(saved).read().decode().splitlines()
           PY
+          done
 
       # This runner is someone's own machine, and the exported rootfs is a few
       # hundred MB. Do not leave it lying around, even when the job fails.
@@ -287,6 +293,8 @@ jobs:
       - name: Clean up
         if: always()
         run: |
-          rm -rf ./vm-rootfs.tar ./target/openshell-vm-test-fedora-integration.tar ./target/openshell-vm-test-alpine-integration.tar "$RUNNER_TEMP/vm-rootfs-contents.txt"
-          rm -f ./target/openshell-vm-addon-fedora-integration.tar* ./target/openshell-vm-addon-alpine-integration.tar* ./target/openshell-vm-addon-nonroot-integration.tar*
+          rm -f ./vm-rootfs.tar "$RUNNER_TEMP/vm-rootfs-contents.txt"
+          rm -f ./target/openshell-vm-test-fedora-integration.tar* ./target/openshell-vm-test-alpine-integration.tar*
+          rm -f ./target/openshell-vm-addon-fedora-integration.tar* ./target/openshell-vm-addon-alpine-integration.tar*
+          rm -f ./target/openshell-vm-plain-nonroot-integration.tar* ./target/openshell-vm-addon-nonroot-integration.tar*
           rm -rf "$HOME/Library/Application Support/openshell-build-image/vm-rootfs"
