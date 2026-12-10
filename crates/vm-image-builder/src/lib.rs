@@ -18,10 +18,9 @@
 //!
 //! Where [`container-image-builder`] shells out to a container CLI already
 //! installed on the host, this crate boots a microVM with [libkrun] and runs
-//! `buildah` inside it. Nothing is installed on the host beyond libkrun itself,
-//! and the build cannot touch host state: the VM runs its own Linux kernel with
-//! its own process namespace and sees only the three directories explicitly
-//! shared with it.
+//! `buildah` inside it. The VM runtime carries libkrun and its kernel library.
+//! The guest runs its own Linux kernel with its own process namespace and sees
+//! the three directories explicitly shared with it.
 //!
 //! The VM exports a **flattened rootfs tarball** to the host. The current build
 //! rootfs also exports the image's OCI configuration to a sidecar.
@@ -88,6 +87,8 @@ use std::path::{Path, PathBuf};
 
 pub mod dns;
 
+#[cfg(all(feature = "krun", target_os = "macos", target_arch = "aarch64"))]
+mod embedded_runtime;
 #[cfg(all(feature = "krun", target_os = "macos", target_arch = "aarch64"))]
 mod krun;
 

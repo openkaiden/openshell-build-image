@@ -61,26 +61,16 @@ resolver and Skopeo to apply addons.
 
 ### Requirements
 
-`--runtime vm` works only on **macOS with Apple Silicon**, because libkrun builds on Apple's Hypervisor.framework. It also needs:
+`--runtime vm` requires **macOS 14 or later on Apple Silicon** and a binary signed for Hypervisor.framework. The `aarch64-apple-darwin` release download includes libkrun, its guest kernel, and the VM root filesystem with `buildah`. On first use it extracts the libraries and root filesystem under `~/Library/Application Support/openshell-build-image/`, in `vm-runtime` and `vm-rootfs` respectively.
 
-1. **libkrun**, which the binary links against rather than bundling:
+To build from source on Apple Silicon, install the Xcode Command Line Tools and a Rust toolchain, then run the VM build target.
 
-   ```sh
-   brew tap libkrun/krun && brew trust libkrun/krun
-   brew install libkrun/krun/libkrun
-   ```
+```sh
+brew install xz
+make build-vm
+```
 
-   If a build fails with `Couldn't find or load libkrunfw`, add `export DYLD_LIBRARY_PATH="$(brew --prefix)/lib"`.
-
-2. **A binary built with the `vm` feature and signed for the hypervisor.** The `aarch64-apple-darwin` download from a release has both. To build one yourself:
-
-   ```sh
-   make build-vm
-   ```
-
-   The feature is off by default because it links against libkrun, and macOS refuses the hypervisor to an unsigned binary. `make build-vm` does both, and re-signs on every build, since compiling clears the signature.
-
-The VM's own root filesystem — a Linux tree with `buildah` in it — comes inside the binary and unpacks itself on first use, into `~/Library/Application Support/openshell-build-image/vm-rootfs`.
+`make build-vm` builds the pinned upstream libraries, enables the `vm` Cargo feature, and signs the executable after compiling it. The library build uses the Linux linker supplied with Rust when `ld.lld` is absent from `PATH`. If your toolchain lacks that linker, install it with `brew install lld`. Default Cargo builds skip the VM library build and embedding.
 
 ### Building the VM's root filesystem
 
@@ -88,11 +78,11 @@ Only needed to change what the build VM contains. It takes Podman on a `linux/ar
 
 ```sh
 make build-vm-rootfs                  # writes vm-rootfs/ and vm-rootfs.tar
-make build-vm                         # embeds the tarball in the binary
+make build-vm                         # embeds the libraries and the rootfs tarball
 make run-vm FROM=ghcr.io/example/myproject:dev TAG=myimage:latest
 ```
 
-Or point at the directory without embedding anything: `--vm-rootfs ./vm-rootfs`. `make help` lists the rest.
+To use the directory directly as the guest root filesystem, pass `--vm-rootfs ./vm-rootfs`. The VM still uses the embedded libraries. `make help` lists the rest.
 
 ### Sizing the VM
 

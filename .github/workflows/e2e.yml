@@ -406,13 +406,9 @@ jobs:
         with:
           toolchain: "stable"
 
-      - name: "Set VM build environment"
+      - name: "Set macOS E2E environment"
         run: |
           PREFIX=$(brew --prefix)
-          echo "LIBCLANG_PATH=$PREFIX/opt/llvm/lib" >> "$GITHUB_ENV"
-          echo "DYLD_FALLBACK_LIBRARY_PATH=$PREFIX/opt/llvm/lib:$PREFIX/lib" >> "$GITHUB_ENV"
-          echo "PKG_CONFIG_PATH=$PREFIX/lib/pkgconfig" >> "$GITHUB_ENV"
-          echo "DYLD_LIBRARY_PATH=$PREFIX/lib" >> "$GITHUB_ENV"
           echo "$PREFIX/opt/e2fsprogs/sbin" >> "$GITHUB_PATH"
           echo "$PREFIX/opt/openssl@3/bin" >> "$GITHUB_PATH"
           echo "E2E_LIBRARY_PATH=$PREFIX/lib" >> "$GITHUB_ENV"
@@ -420,8 +416,6 @@ jobs:
       - name: "Check VM prerequisites"
         run: |
           test "$(sysctl -n kern.hv_support)" = 1
-          pkg-config --exists libkrun
-          test -f "$LIBCLANG_PATH/libclang.dylib"
           command -v mke2fs
           command -v debugfs
           command -v jq
@@ -468,7 +462,7 @@ jobs:
           touch "$E2E_DIR/image-build-started"
           mkdir "$E2E_DIR/build-rootfs"
           tar -xf vm-rootfs.tar -C "$E2E_DIR/build-rootfs"
-          (cd "$E2E_DIR"; DYLD_LIBRARY_PATH="$(brew --prefix)/lib" \
+          (cd "$E2E_DIR"; env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH \
             "$GITHUB_WORKSPACE/target/release/openshell-build-image" \
             --runtime vm --from "$E2E_BASE_IMAGE" --copy-containerfile -v \
             --vm-rootfs "$E2E_DIR/build-rootfs" --vm-output "$E2E_DIR/image.tar" "$E2E_IMAGE") \
@@ -481,7 +475,7 @@ jobs:
         timeout-minutes: 30
         run: |
           source tests/e2e/addons/refs.sh
-          (cd "$E2E_DIR"; DYLD_LIBRARY_PATH="$(brew --prefix)/lib" \
+          (cd "$E2E_DIR"; env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH \
             "$GITHUB_WORKSPACE/target/release/openshell-build-image" \
             --runtime vm --from "$E2E_BASE_IMAGE" --copy-containerfile -v \
             --addon "$ADDON_PLATFORMS_LIBC" \
@@ -599,11 +593,9 @@ jobs:
         with:
           toolchain: "stable"
 
-      - name: "Set VM driver environment"
+      - name: "Set macOS E2E environment"
         run: |
           PREFIX=$(brew --prefix)
-          echo "DYLD_LIBRARY_PATH=$PREFIX/lib" >> "$GITHUB_ENV"
-          echo "PKG_CONFIG_PATH=$PREFIX/lib/pkgconfig" >> "$GITHUB_ENV"
           echo "$PREFIX/opt/e2fsprogs/sbin" >> "$GITHUB_PATH"
           echo "$PREFIX/opt/openssl@3/bin" >> "$GITHUB_PATH"
           echo "E2E_LIBRARY_PATH=$PREFIX/lib" >> "$GITHUB_ENV"
@@ -611,7 +603,6 @@ jobs:
       - name: "Check Apple container and VM prerequisites"
         run: |
           test "$(sysctl -n kern.hv_support)" = 1
-          pkg-config --exists libkrun
           command -v mke2fs
           command -v debugfs
           command -v jq

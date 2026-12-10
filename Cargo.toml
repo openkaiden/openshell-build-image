@@ -27,10 +27,8 @@ version.workspace = true
 edition = "2024"
 
 [features]
-# Enables the `--runtime vm` backend. Off by default: it links against
-# libkrun, which must be installed at build time and only exists for macOS
-# on Apple Silicon. Without it `--runtime vm` parses but reports that the
-# binary was built without VM support.
+# Enables the embedded libkrun runtime on Apple Silicon. Without it,
+# `--runtime vm` parses but reports that the binary lacks VM support.
 default = []
 vm = ["vm-image-builder/krun"]
 
