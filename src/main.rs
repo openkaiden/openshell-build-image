@@ -165,7 +165,7 @@ struct Cli {
     verbose: u8,
     #[arg(
         long,
-        help = "Copy a Containerfile describing the build to $HOME/Containerfile inside the image"
+        help = "Save the Containerfile inside the image at $HOME/Containerfile, or /tmp/Containerfile if the home directory is unwritable"
     )]
     copy_containerfile: bool,
     #[arg(
@@ -474,17 +474,21 @@ mod tests {
 
     // Stands in for the microVM: records the build it was handed so tests can
     // assert on it without libkrun, which is unavailable in CI.
-    struct FakeVmRunner(
-        std::sync::Mutex<Option<(vm_image_builder::VmBuild, String, serde_json::Value)>>,
-    );
+    struct FakeVmRunner {
+        captured: std::sync::Mutex<Option<(vm_image_builder::VmBuild, String, serde_json::Value)>>,
+        exports_config: bool,
+    }
 
     impl FakeVmRunner {
         fn new() -> Self {
-            FakeVmRunner(std::sync::Mutex::new(None))
+            Self {
+                captured: std::sync::Mutex::new(None),
+                exports_config: true,
+            }
         }
 
         fn captured(&self) -> vm_image_builder::VmBuild {
-            self.0
+            self.captured
                 .lock()
                 .unwrap()
                 .clone()
@@ -494,7 +498,7 @@ mod tests {
 
         /// The Containerfile the VM would have read from the context share.
         fn containerfile(&self) -> String {
-            self.0
+            self.captured
                 .lock()
                 .unwrap()
                 .clone()
@@ -503,7 +507,7 @@ mod tests {
         }
 
         fn request(&self) -> serde_json::Value {
-            self.0
+            self.captured
                 .lock()
                 .unwrap()
                 .clone()
@@ -529,13 +533,21 @@ mod tests {
                 build.request_vm_path().as_deref(),
                 Some("/build/context/build-request.json")
             );
-            if containerfile.contains("COPY build-containerfile") {
+            if containerfile.contains("source=/build-containerfile") {
                 assert_eq!(
                     std::fs::read_to_string(build.context.join("build-containerfile"))?,
                     containerfile
                 );
             }
-            *self.0.lock().unwrap() = Some((build.clone(), containerfile, request));
+            let output = build.output_path();
+            std::fs::write(&output, b"rootfs tar")?;
+            if self.exports_config {
+                std::fs::write(
+                    output.with_added_extension("config.json"),
+                    r#"{"config":{"User":"1000:1000"}}"#,
+                )?;
+            }
+            *self.captured.lock().unwrap() = Some((build.clone(), containerfile, request));
             Ok(())
         }
     }
@@ -805,7 +817,7 @@ mod tests {
                 assert_eq!(staged.exists(), self.0);
                 if self.0 {
                     assert_eq!(std::fs::read_to_string(staged)?, used);
-                    assert!(used.contains("COPY build-containerfile /tmp/build-containerfile"));
+                    assert!(used.contains("source=/build-containerfile"));
                 } else {
                     assert!(!used.contains("build-containerfile"));
                 }
@@ -1151,7 +1163,7 @@ mod tests {
     }
 
     #[test]
-    fn run_with_vm_backend_succeeds() {
+    fn vm_build_without_addons_reports_the_tarball_and_config() {
         let tmp = tempfile::tempdir().unwrap();
         let config = VmConfig::new(&fake_vm_rootfs(tmp.path()));
         let runner = FakeVmRunner::new();
@@ -1163,11 +1175,55 @@ mod tests {
             false,
             &Backend::Vm(&config, &runner, &output),
         );
-        assert!(result.is_ok(), "expected Ok, got {result:?}");
+        let sidecar = output.with_added_extension("config.json");
+        assert_eq!(
+            result.unwrap(),
+            BuildResult::VmArtifact {
+                rootfs_tar: output.clone(),
+                config: Some(sidecar.clone()),
+            }
+        );
+        assert_eq!(std::fs::read(&output).unwrap(), b"rootfs tar");
+        let config: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&sidecar).unwrap()).unwrap();
+        assert_eq!(config["config"]["User"], "1000:1000");
 
         let captured = runner.captured();
         assert_eq!(captured.tag, "test:latest");
         assert_eq!(captured.output_filename, "test-latest.tar");
+        assert_eq!(runner.request()["addons"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn vm_build_with_a_legacy_rootfs_removes_an_old_config() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = VmConfig::new(&fake_vm_rootfs(tmp.path()));
+        let runner = FakeVmRunner {
+            exports_config: false,
+            ..FakeVmRunner::new()
+        };
+        let output = tmp.path().join("out.tar");
+        let sidecar = output.with_added_extension("config.json");
+        std::fs::write(&output, b"old rootfs").unwrap();
+        std::fs::write(&sidecar, b"old config").unwrap();
+
+        let result = run(
+            "test:latest",
+            "alpine:3.24",
+            &[],
+            false,
+            &Backend::Vm(&config, &runner, &output),
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(&output).unwrap(), b"rootfs tar");
+        assert!(!sidecar.exists());
+        assert_eq!(
+            result,
+            BuildResult::VmArtifact {
+                rootfs_tar: output,
+                config: None,
+            }
+        );
     }
 
     #[test]
@@ -1187,7 +1243,7 @@ mod tests {
         // The VM reads the Containerfile through the context share, so it must
         // have been written into the context directory before the VM booted.
         let cf = runner.containerfile();
-        assert!(cf.contains("RUN cp /tmp/build-containerfile \"$HOME/Containerfile\""));
+        assert!(cf.contains("cp /tmp/osbi-build-containerfile \"$destination\""));
         assert!(
             cf.contains("FROM ghcr.io/example/project:dev AS system"),
             "unexpected Containerfile: {cf}"
@@ -1201,22 +1257,29 @@ mod tests {
         impl VmRunner for FailingVmRunner {
             fn run(
                 &self,
-                _build: &vm_image_builder::VmBuild,
+                build: &vm_image_builder::VmBuild,
             ) -> Result<(), vm_image_builder::VmBuildError> {
+                std::fs::write(build.output_path(), b"partial rootfs")?;
                 Err(vm_image_builder::VmBuildError::Failed { exit_code: Some(2) })
             }
         }
 
         let tmp = tempfile::tempdir().unwrap();
         let config = VmConfig::new(&fake_vm_rootfs(tmp.path()));
+        let output = tmp.path().join("out.tar");
+        let sidecar = output.with_added_extension("config.json");
+        std::fs::write(&output, b"old rootfs").unwrap();
+        std::fs::write(&sidecar, b"old config").unwrap();
         let result = run(
             "test:latest",
             "ghcr.io/example/project:dev",
             &[],
             false,
-            &Backend::Vm(&config, &FailingVmRunner, &tmp.path().join("out.tar")),
+            &Backend::Vm(&config, &FailingVmRunner, &output),
         );
         assert!(result.is_err(), "expected Err, got {result:?}");
+        assert_eq!(std::fs::read(&output).unwrap(), b"old rootfs");
+        assert_eq!(std::fs::read(&sidecar).unwrap(), b"old config");
     }
 
     /// The VM half of a selection, or `None` if the CLI arm was taken.
@@ -1372,8 +1435,8 @@ mod tests {
         assert_eq!(
             result,
             BuildResult::VmArtifact {
-                rootfs_tar: out,
-                config: None,
+                rootfs_tar: out.clone(),
+                config: Some(out.with_added_extension("config.json")),
             }
         );
         assert_eq!(vm_runner.captured().rootfs, rootfs.canonicalize().unwrap());

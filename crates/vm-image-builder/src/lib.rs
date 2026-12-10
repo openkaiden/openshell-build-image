@@ -23,8 +23,8 @@
 //! its own process namespace and sees only the three directories explicitly
 //! shared with it.
 //!
-//! The result is a **flattened rootfs tarball**, not an image in a local image
-//! store — the VM has no access to the host's container storage.
+//! The VM exports a **flattened rootfs tarball** to the host. The current build
+//! rootfs also exports the image's OCI configuration to a sidecar.
 //!
 //! # How a build runs
 //!

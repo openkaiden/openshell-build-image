@@ -117,6 +117,8 @@ mnt=$(buildah mount "$ctr")
 tar -cf /build/output/"$OUTPUT_FILE" -C "$mnt" .
 buildah umount "$ctr"
 buildah rm "$ctr"
-if [ -f /build/context/.vm-addons-enabled ]; then
+# The tarball carries file ownership. The OCI config carries the default user
+# and environment, including when the build uses only the base image.
+if [ -x /usr/local/bin/vm-guest-helper ]; then
     /usr/local/bin/vm-guest-helper config "$TAG" "/build/output/$OUTPUT_FILE.config.json"
 fi

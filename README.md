@@ -26,20 +26,27 @@ The VM runs its own kernel in its own process namespace and sees only three dire
 
 ### What it produces
 
-This is the one way `--runtime vm` differs from the others in its result. A container CLI leaves a tagged image in its local image store. The VM has no access to that store, so it writes a **flattened rootfs tarball** instead:
+A container CLI leaves a tagged image in its local image store. The VM writes a
+**flattened rootfs tarball** and a `<tarball>.config.json` sidecar:
 
 ```sh
 openshell-build-image --runtime vm --from ghcr.io/example/myproject:dev myimage:latest
-# -> ./myimage-latest.tar
+# -> ./myimage-latest.tar and ./myimage-latest.tar.config.json
 ```
 
-The default filename comes from `<TAG>`, with `:` and `/` replaced by `-`. Override it with `--vm-output`. Load the result into an image store yourself, or unpack it:
+The default filename comes from `<TAG>`, with `:` and `/` replaced by `-`. Override
+it with `--vm-output`. When importing the rootfs into an image store, use the
+sidecar's OCI settings to retain the default user (`config.User`) and
+environment (`config.Env`). To access the files directly, unpack the tarball:
 
 ```sh
 tar -xf myimage-latest.tar -C /path/to/rootfs
 ```
 
-With `--addon`, the VM selects each addon inside the guest using the base image's platform and, when an addon index offers multiple libc variants, its libc. Addons are applied in flag order. The VM also writes `<tarball>.config.json` beside the tarball, containing the built image's OCI configuration, including addon `config.Env` values. Keep that file when importing the rootfs into an image store: a flattened tarball contains files only and cannot retain image environment settings by itself.
+With `--addon`, the VM selects each addon inside the guest using the base image's
+platform and, when an addon index offers multiple libc variants, its libc.
+Addons are applied in flag order, and the sidecar includes their environment
+values.
 
 ```sh
 openshell-build-image --runtime vm --from myproject:dev \
@@ -48,7 +55,9 @@ openshell-build-image --runtime vm --from myproject:dev \
 # -> myimage.tar and myimage.tar.config.json
 ```
 
-A custom `--vm-rootfs` built before addon support needs to be rebuilt to include the guest resolver and Skopeo.
+Rebuild an older custom `--vm-rootfs` to export the sidecar for builds without
+addons. A root filesystem built before addon support also needs the guest
+resolver and Skopeo to apply addons.
 
 ### Requirements
 
@@ -114,7 +123,10 @@ A loopback address is rejected: inside the VM, loopback is the VM. If the host r
 
 ## Choosing the project image
 
-Pass `--from <IMAGE>` to extend an image prepared for your project. Image names, tags, registry ports, and digests are passed directly to the build engine; there is no list of supported distributions.
+Pass `--from <IMAGE>` to extend an image prepared for your project. The build
+engine accepts image names, tags, registry ports, and digests for any
+distribution. The build inherits the base image's default user and group,
+including when applying addons.
 
 ```sh
 openshell-build-image --runtime podman --from localhost:5000/myproject:dev myimage:latest
@@ -229,9 +241,12 @@ OpenShell manages CA certificates for the sandbox. The image builder does not di
 
 Pass `--copy-containerfile` to include a Containerfile describing the build at
 `$HOME/Containerfile` **inside the image**, using the home directory and user
-inherited from the base image. For addon builds, host runtimes may build from
-an inspected image ID or temporary tag; the copied file uses the requested
-`--from` reference so it remains readable after that local reference is gone.
+inherited from the base image. If the home directory is missing or the inherited
+user cannot write to it, the build saves the file at `/tmp/Containerfile`.
+Docker requires BuildKit for this option. For addon builds, host
+runtimes may build from an inspected image ID or temporary tag. The copied file
+uses the requested `--from` reference so it remains readable after that local
+reference is gone.
 
 ```sh
 openshell-build-image --runtime podman --from myproject:dev --copy-containerfile myimage:latest
@@ -250,7 +265,7 @@ openshell-build-image --runtime <RUNTIME> --from <IMAGE> [OPTIONS] <TAG>
 | `--runtime <RUNTIME>`          | Backend to build the image with (`podman`, `docker`, `container`, `vm` — see [Building in a VM](#building-in-a-vm---runtime-vm)) |
 | `--from <IMAGE>`               | Required project image to build from (name, tag, or digest) |
 | `--addon <IMAGE>`              | OCI addon to apply after the base image. Repeat in the desired order. |
-| `--copy-containerfile`         | Copy a Containerfile describing the build to `$HOME/Containerfile` inside the image |
+| `--copy-containerfile`         | Save the Containerfile at `$HOME/Containerfile` or, if the home directory is unwritable, `/tmp/Containerfile` inside the image |
 | `--vm-rootfs <DIR>`            | Root filesystem the build VM boots from (`--runtime vm` only). Defaults to the one embedded in the binary. |
 | `--vm-output <FILE>`           | Path for the rootfs tarball produced by `--runtime vm`. Defaults to a name derived from `<TAG>` in the current directory. |
 | `--vm-cpus <N>`                | vCPUs given to the build VM (`--runtime vm` only). Default `2`.     |

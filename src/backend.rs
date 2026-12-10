@@ -16,6 +16,8 @@
 
 //! The complete-build boundary shared by host CLIs and the build VM.
 
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use container_image_builder::{ContainerCli, Runner, build, build_with_local_images_on_platform};
@@ -42,7 +44,7 @@ pub enum BuildResult {
     },
     VmArtifact {
         rootfs_tar: PathBuf,
-        // The selected addons' OCI environment is saved beside the tarball.
+        // Older custom VM root filesystems may only produce the tarball.
         config: Option<PathBuf>,
     },
 }
@@ -234,9 +236,25 @@ impl ImageBackend for VmBackend<'_> {
         let context = tempfile::Builder::new()
             .prefix("openshell-build-image")
             .tempdir()?;
-        let output = stage_containerfile(request, context.path(), request.from, &[])?;
+        let containerfile = stage_containerfile(request, context.path(), request.from, &[])?;
+        let filename = self.output.file_name().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("output path '{}' has no filename", self.output.display()),
+            )
+        })?;
+        let output_dir = self
+            .output
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        fs::create_dir_all(output_dir)?;
+        // Each build sees an empty output directory, so an old sidecar cannot
+        // be mistaken for one produced by this guest.
+        let staging = tempfile::tempdir_in(output_dir)?;
+        let staged_tar = staging.path().join(filename.to_string_lossy().as_ref());
         vm_build(
-            &output,
+            &containerfile,
             &VmRequest {
                 from: request.from,
                 addons: request.addons,
@@ -246,17 +264,47 @@ impl ImageBackend for VmBackend<'_> {
             self.config,
             self.runner,
             context.path(),
-            self.output,
+            &staged_tar,
         )?;
-        Ok(BuildResult::VmArtifact {
-            rootfs_tar: self.output.to_path_buf(),
-            config: (!request.addons.is_empty()).then(|| {
-                let mut name = self.output.as_os_str().to_os_string();
-                name.push(".config.json");
-                PathBuf::from(name)
-            }),
-        })
+        // Serialize publication so concurrent builds cannot mix a tarball
+        // from one build with a sidecar from another.
+        #[cfg(unix)]
+        let _output_lock = {
+            let directory = fs::File::open(output_dir)?;
+            directory.lock()?;
+            directory
+        };
+        publish_vm_artifacts(&staged_tar, self.output)
     }
+}
+
+fn publish_vm_artifacts(staged_tar: &Path, output: &Path) -> Result<BuildResult, BuildError> {
+    fs::metadata(staged_tar)?;
+    if output.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("output path '{}' is a directory", output.display()),
+        )
+        .into());
+    }
+    let staged_config = staged_tar.with_added_extension("config.json");
+    let has_config = staged_config.try_exists()?;
+    let config = output.with_added_extension("config.json");
+    // A legacy guest can successfully replace the tarball without a sidecar.
+    // Remove any old config before publishing so it cannot be used with the new tarball.
+    match fs::remove_file(&config) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    fs::rename(staged_tar, output)?;
+    if has_config {
+        fs::rename(staged_config, &config)?;
+    }
+    Ok(BuildResult::VmArtifact {
+        rootfs_tar: output.to_path_buf(),
+        config: has_config.then_some(config),
+    })
 }
 
 #[cfg(test)]

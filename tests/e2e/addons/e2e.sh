@@ -94,7 +94,7 @@ selected_ref() {
   printf '%s@%s' "${parent%@*}" "$digest"
 }
 
-image_environment() {
+image_config() {
   "$runtime" image inspect "$1" | jq -r --arg architecture "$architecture" \
     --arg digest "${2:-}" '
     .[0] |
@@ -102,11 +102,15 @@ image_environment() {
       .variants[] |
       select(.platform.os == "linux" and .platform.architecture == $architecture) |
       select($digest == "" or .digest == $digest) |
-      .config.config.Env[]?
+      .config.config
     else
-      .Config.Env[]?
+      .Config
     end
   '
+}
+
+image_environment() {
+  image_config "$@" | jq -r '.Env[]?'
 }
 
 count_probes() {
@@ -156,6 +160,13 @@ build_case() {
       --runtime "$runtime" --from "$from" --copy-containerfile \
       "${options[@]}" -v "$image") > "$artifacts/$case_name.build.log" 2>&1
   assert_probes "$command_log" "$expected_probes"
+  local base_user actual_user
+  base_user=$(image_config "$from" | jq -r '.User // ""')
+  actual_user=$(image_config "$image" | jq -r '.User // ""')
+  if [[ $actual_user != "$base_user" ]]; then
+    echo "addon case $case_name user mismatch: expected '$base_user', got '$actual_user'" >&2
+    exit 1
+  fi
   image_environment "$from" | sort -u > "$artifacts/base-environment.txt"
   image_environment "$image" | sort -u > "$artifacts/$case_name.environment.txt"
   test -s "$artifacts/base-environment.txt"
@@ -231,6 +242,16 @@ build_gcompat_case() {
   ' > "$artifacts/gcompat-base.inspect.log" 2>&1
   remove_check
   build_case gcompat 1 no "$base" platforms-libc
+}
+
+build_nonroot_case() {
+  local base="$E2E_IMAGE-addon-nonroot-base"
+  local fixture="$GITHUB_WORKSPACE/tests/fixtures"
+  printf '%s\n' "$base" >> "$E2E_DIR/addon-built-images"
+  "$runtime" build -f "$fixture/nonroot.Containerfile" -t "$base" "$fixture" \
+    > "$artifacts/nonroot-base.build.log" 2>&1
+  image_config "$base" | jq -e '.User == "1000:1000"' > /dev/null
+  build_case nonroot 0 no "$base" single
 }
 
 expect_failure() {
@@ -311,4 +332,5 @@ if [[ $base_kind == ubuntu ]]; then
     'cannot determine whether base image' 1
 else
   build_gcompat_case
+  build_nonroot_case
 fi
