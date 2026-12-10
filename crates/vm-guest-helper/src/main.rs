@@ -425,7 +425,8 @@ mod tests {
         assert_eq!(engine.probes.get(), 1);
         assert_eq!(engine.pulls.borrow().len(), 3); // base and two distinct payloads
         assert_eq!(engine.pulls.borrow()[1], selected);
-        assert!(file.contains("COPY build-containerfile"));
+        assert!(file.contains("source=/build-containerfile"));
+        assert!(!file.lines().any(|line| line.starts_with("USER ")));
     }
 
     #[test]

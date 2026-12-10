@@ -116,7 +116,7 @@ fi
                 assert!(
                     std::fs::read_to_string(used)
                         .unwrap()
-                        .contains("COPY build-containerfile /tmp/build-containerfile")
+                        .contains("source=/build-containerfile")
                 );
             }
         }
@@ -145,7 +145,7 @@ mod copy_containerfile {
         assert!(output.status.success(), "{:?}", output);
         let content = String::from_utf8_lossy(&output.stdout);
         assert!(content.contains("FROM docker.io/library/alpine:3.24 AS system"));
-        assert!(content.contains("COPY build-containerfile /tmp/build-containerfile"));
+        assert!(content.contains("source=/build-containerfile"));
     }
 
     #[test]
@@ -163,6 +163,124 @@ mod copy_containerfile {
     fn containerfile_is_absent_without_flag() {
         let output = run_in_image(ubuntu_image(), "test ! -e \"$HOME/Containerfile\"");
         assert!(output.status.success(), "{:?}", output);
+    }
+}
+
+mod image_user {
+    use super::*;
+    use std::path::Path;
+    use std::sync::Mutex;
+
+    pub(super) static IMAGES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    fn test_tag(suffix: &str) -> String {
+        let tag = format!(
+            "openshell-test-user-{}-{suffix}:integration",
+            std::process::id()
+        );
+        IMAGES.lock().unwrap().push(tag.clone());
+        tag
+    }
+
+    fn configured_user(image: &str) -> String {
+        let output = Command::new("podman")
+            .args(["image", "inspect", "--format", "{{.Config.User}}", image])
+            .output()
+            .expect("podman image inspect should execute");
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    #[test]
+    #[ignore]
+    fn preserves_an_unset_user() {
+        let result = alpine_image();
+        assert_eq!(configured_user(ALPINE), "");
+        assert_eq!(configured_user(result), "");
+    }
+
+    #[test]
+    #[ignore]
+    fn preserves_named_and_numeric_users_with_optional_containerfile_copy() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        for (variant, user) in [("numeric", "1000:1000"), ("named", "osbi")] {
+            let base = test_tag(&format!("{variant}-base"));
+            let status = Command::new("podman")
+                .args(["build", "--no-cache", "-f"])
+                .arg(fixture.join("nonroot.Containerfile"))
+                .args(["--build-arg", &format!("IMAGE_USER={user}"), "-t", &base])
+                .arg(&fixture)
+                .status()
+                .expect("podman build should execute");
+            assert!(status.success(), "fixture build failed for {base}");
+            assert_eq!(configured_user(&base), user);
+
+            let plain = build_image(&test_tag(variant), &base, &[]);
+            assert_eq!(configured_user(&plain), user);
+            let output = run_in_image(
+                &plain,
+                "test \"$(id -u):$(id -g)\" = 1000:1000 && test ! -e \"$HOME/Containerfile\"",
+            );
+            assert!(output.status.success(), "{output:?}");
+
+            let copied = build_image(
+                &test_tag(&format!("{variant}-copied")),
+                &base,
+                &["--copy-containerfile"],
+            );
+            assert_eq!(configured_user(&copied), user);
+            let output = run_in_image(
+                &copied,
+                r#"set -eu
+test "$(id -u):$(id -g)" = 1000:1000
+test "$(stat -c '%u:%g' "$HOME/Containerfile")" = 1000:1000
+test ! -e /tmp/osbi-build-containerfile
+cat "$HOME/Containerfile""#,
+            );
+            assert!(output.status.success(), "{output:?}");
+            let content = String::from_utf8(output.stdout).unwrap();
+            assert!(content.contains(&format!("FROM {base} AS system")));
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn copies_containerfile_when_numeric_user_has_no_writable_home() {
+        let fixture = tempfile::tempdir().unwrap();
+        let containerfile = fixture.path().join("Containerfile");
+        std::fs::write(
+            &containerfile,
+            format!("FROM {ALPINE}\nENV HOME=/\nUSER 1000:1000\n"),
+        )
+        .unwrap();
+        let base = test_tag("without-home-base");
+        let status = Command::new("podman")
+            .args(["build", "-f"])
+            .arg(&containerfile)
+            .args(["-t", &base])
+            .arg(fixture.path())
+            .status()
+            .expect("podman build should execute");
+        assert!(status.success(), "fixture build failed for {base}");
+
+        let copied = build_image(
+            &test_tag("without-home-copied"),
+            &base,
+            &["--copy-containerfile"],
+        );
+        assert_eq!(configured_user(&copied), "1000:1000");
+        let output = run_in_image(
+            &copied,
+            r#"set -eu
+test "$(id -u):$(id -g)" = 1000:1000
+test "$HOME" = /
+test "$(stat -c '%u:%g' /tmp/Containerfile)" = 1000:1000
+test ! -e /Containerfile
+cat /tmp/Containerfile"#,
+        );
+        assert!(output.status.success(), "{output:?}");
+        let content = String::from_utf8(output.stdout).unwrap();
+        assert!(content.contains(&format!("FROM {base} AS system")));
     }
 }
 
@@ -354,19 +472,22 @@ mod host_certificates {
 #[ctor::dtor]
 fn cleanup_images() {
     // Only remove images built by this test process.
-    for image in [
+    let user_images = image_user::IMAGES.lock().unwrap();
+    for tag in [
         &copy_containerfile::IMAGE,
         &UBUNTU_IMAGE,
         &FEDORA_IMAGE,
         &ALPINE_IMAGE,
         &UBI_IMAGE,
         &HUMMINGBIRD_IMAGE,
-    ] {
-        if let Some(tag) = image.get() {
-            Command::new("podman")
-                .args(["rmi", "--force", tag])
-                .status()
-                .ok();
-        }
+    ]
+    .into_iter()
+    .filter_map(OnceLock::get)
+    .chain(user_images.iter().rev())
+    {
+        Command::new("podman")
+            .args(["rmi", "--force", tag])
+            .status()
+            .ok();
     }
 }

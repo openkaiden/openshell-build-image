@@ -39,7 +39,13 @@ The default filename comes from `<TAG>`, with `:` and `/` replaced by `-`. Overr
 tar -xf myimage-latest.tar -C /path/to/rootfs
 ```
 
-With `--addon`, the VM selects each addon inside the guest using the base image's platform and, when an addon index offers multiple libc variants, its libc. Addons are applied in flag order. The VM also writes `<tarball>.config.json` beside the tarball, containing the built image's OCI configuration, including addon `config.Env` values. Keep that file when importing the rootfs into an image store: a flattened tarball contains files only and cannot retain image environment settings by itself.
+With `--addon`, the VM selects each addon inside the guest using the base image's
+platform and, when an addon index offers multiple libc variants, its libc.
+Addons are applied in flag order. The VM writes `<tarball>.config.json` beside
+the tarball with the built image's OCI configuration, including the inherited
+`config.User` and addon `config.Env` values. Use those settings when importing
+the rootfs into an image store. The OCI configuration specifies the default
+process user and environment for the filesystem in the tarball.
 
 ```sh
 openshell-build-image --runtime vm --from myproject:dev \
@@ -114,7 +120,10 @@ A loopback address is rejected: inside the VM, loopback is the VM. If the host r
 
 ## Choosing the project image
 
-Pass `--from <IMAGE>` to extend an image prepared for your project. Image names, tags, registry ports, and digests are passed directly to the build engine; there is no list of supported distributions.
+Pass `--from <IMAGE>` to extend an image prepared for your project. The build
+engine accepts image names, tags, registry ports, and digests for any
+distribution. The build inherits the base image's default user and group,
+including when applying addons.
 
 ```sh
 openshell-build-image --runtime podman --from localhost:5000/myproject:dev myimage:latest
@@ -229,9 +238,12 @@ OpenShell manages CA certificates for the sandbox. The image builder does not di
 
 Pass `--copy-containerfile` to include a Containerfile describing the build at
 `$HOME/Containerfile` **inside the image**, using the home directory and user
-inherited from the base image. For addon builds, host runtimes may build from
-an inspected image ID or temporary tag; the copied file uses the requested
-`--from` reference so it remains readable after that local reference is gone.
+inherited from the base image. If the home directory is missing or the inherited
+user cannot write to it, the build saves the file at `/tmp/Containerfile`.
+Docker requires BuildKit for this option. For addon builds, host
+runtimes may build from an inspected image ID or temporary tag. The copied file
+uses the requested `--from` reference so it remains readable after that local
+reference is gone.
 
 ```sh
 openshell-build-image --runtime podman --from myproject:dev --copy-containerfile myimage:latest
@@ -250,7 +262,7 @@ openshell-build-image --runtime <RUNTIME> --from <IMAGE> [OPTIONS] <TAG>
 | `--runtime <RUNTIME>`          | Backend to build the image with (`podman`, `docker`, `container`, `vm` — see [Building in a VM](#building-in-a-vm---runtime-vm)) |
 | `--from <IMAGE>`               | Required project image to build from (name, tag, or digest) |
 | `--addon <IMAGE>`              | OCI addon to apply after the base image. Repeat in the desired order. |
-| `--copy-containerfile`         | Copy a Containerfile describing the build to `$HOME/Containerfile` inside the image |
+| `--copy-containerfile`         | Save the Containerfile at `$HOME/Containerfile` or, if the home directory is unwritable, `/tmp/Containerfile` inside the image |
 | `--vm-rootfs <DIR>`            | Root filesystem the build VM boots from (`--runtime vm` only). Defaults to the one embedded in the binary. |
 | `--vm-output <FILE>`           | Path for the rootfs tarball produced by `--runtime vm`. Defaults to a name derived from `<TAG>` in the current directory. |
 | `--vm-cpus <N>`                | vCPUs given to the build VM (`--runtime vm` only). Default `2`.     |

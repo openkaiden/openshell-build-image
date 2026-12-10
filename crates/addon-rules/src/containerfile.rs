@@ -197,8 +197,15 @@ pub fn generate(
     addons: &[ResolvedAddon],
 ) -> Result<String, ContainerfileError> {
     let image = parse_image_reference(from)?;
+    let copy_source = if copy_containerfile {
+        // The inherited user needs read access even with a restrictive host umask.
+        "FROM scratch AS containerfile_source\n\n\
+         COPY --chmod=0644 build-containerfile /build-containerfile\n\n"
+    } else {
+        ""
+    };
     Ok(format!(
-        "# System base\nFROM {image} AS system\n\nUSER 0\n\n{}",
+        "# System base\nFROM {image} AS system\n\n{copy_source}{}",
         final_stage(copy_containerfile, addons)
     ))
 }
@@ -219,10 +226,14 @@ fn final_stage(copy_containerfile: bool, addons: &[ResolvedAddon]) -> String {
         output.push('\n');
     }
     if copy_containerfile {
-        output.push_str(
-            "COPY build-containerfile /tmp/build-containerfile\n\
-             RUN cp /tmp/build-containerfile \"$HOME/Containerfile\" && rm /tmp/build-containerfile\n\n",
-        );
+        output.push_str(concat!(
+            "RUN --mount=type=bind,from=containerfile_source,source=/build-containerfile,target=/tmp/osbi-build-containerfile \\\n",
+            "    destination=/tmp/Containerfile; \\\n",
+            "    if [ -d \"${HOME:-}\" ] && [ -w \"$HOME\" ] && [ -x \"$HOME\" ]; then \\\n",
+            "        destination=\"$HOME/Containerfile\"; \\\n",
+            "    fi; \\\n",
+            "    cp /tmp/osbi-build-containerfile \"$destination\"\n\n",
+        ));
     }
     output.push('\n');
     output
@@ -260,6 +271,7 @@ mod tests {
         ] {
             let content = build_cf(image).unwrap();
             assert!(content.contains(&format!("FROM {image} AS system\n")));
+            assert!(!content.lines().any(|line| line.starts_with("USER ")));
             assert!(
                 !content.contains("RUN "),
                 "unexpected build command: {content}"
@@ -322,7 +334,8 @@ mod tests {
         assert!(first_position < content.find("ENV SHARED=\"first\"").unwrap());
         assert!(content.find("ENV SHARED=\"first\"").unwrap() < second_position);
         assert!(second_position < content.find("ENV SHARED=\"second\"").unwrap());
-        assert!(second_position < content.find("COPY build-containerfile").unwrap());
+        assert!(second_position < content.find("RUN --mount=").unwrap());
+        assert!(!content.lines().any(|line| line.starts_with("USER ")));
         let first_path = r#"ENV PATH="$PATH:/usr/local/bin""#;
         let second_path = r#"ENV PATH="$PATH:/opt/second bin:\$PATH""#;
         assert!(content.contains(first_path));
@@ -428,9 +441,12 @@ mod tests {
             "ghcr.io/example/project:dev",
         ] {
             let content = generate(config, true, &[]).unwrap();
-            assert!(content.contains("COPY build-containerfile /tmp/build-containerfile"));
-            assert!(content.contains("RUN cp /tmp/build-containerfile \"$HOME/Containerfile\""));
-            assert!(!content.contains("--chown=sandbox"));
+            assert!(content.contains("COPY --chmod=0644 build-containerfile /build-containerfile"));
+            assert!(content.contains("from=containerfile_source,source=/build-containerfile"));
+            assert!(content.contains("destination=/tmp/Containerfile"));
+            assert!(content.contains("destination=\"$HOME/Containerfile\""));
+            assert!(content.contains("cp /tmp/osbi-build-containerfile \"$destination\""));
+            assert!(!content.lines().any(|line| line.starts_with("USER ")));
             let without_copy = build_cf(config).unwrap();
             assert!(!without_copy.contains("build-containerfile"));
         }

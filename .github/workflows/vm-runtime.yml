@@ -256,6 +256,29 @@ jobs:
               "$archive.config.json" "OSBI_TEST_VARIANT=linux-arm64-$libc"
           done
 
+      - name: Verify the VM addon build preserves a non-root user
+        run: |
+          source tests/e2e/addons/refs.sh
+          # Hummingbird's arm64 builder image sets USER 65532 and HOME=/tmp.
+          image=registry.access.redhat.com/hi/core-runtime@sha256:9e64e6716489071ad17be6f3b58f2cb3ac47763e1e4cf9cde01b1f44497bd82a
+          tag=openshell-vm-addon-nonroot:integration
+          archive=./target/openshell-vm-addon-nonroot-integration.tar
+          make run-vm FROM="$image" TAG="$tag" \
+            ARGS="-v --copy-containerfile --addon $ADDON_SINGLE_ARM64"
+          python3 - "$archive" "$image" <<'PY'
+          import json
+          import sys
+          import tarfile
+
+          archive, image = sys.argv[1:]
+          with open(archive + ".config.json") as sidecar:
+              assert json.load(sidecar)["config"]["User"] == "65532"
+          with tarfile.open(archive) as rootfs:
+              saved = rootfs.getmember("./tmp/Containerfile")
+              assert saved.uid == 65532
+              assert f"FROM {image} AS system" in rootfs.extractfile(saved).read().decode().splitlines()
+          PY
+
       # This runner is someone's own machine, and the exported rootfs is a few
       # hundred MB. Do not leave it lying around, even when the job fails.
       # That includes the build rootfs the binary unpacked for itself, which
@@ -265,5 +288,5 @@ jobs:
         if: always()
         run: |
           rm -rf ./vm-rootfs.tar ./target/openshell-vm-test-fedora-integration.tar ./target/openshell-vm-test-alpine-integration.tar "$RUNNER_TEMP/vm-rootfs-contents.txt"
-          rm -f ./target/openshell-vm-addon-fedora-integration.tar* ./target/openshell-vm-addon-alpine-integration.tar*
+          rm -f ./target/openshell-vm-addon-fedora-integration.tar* ./target/openshell-vm-addon-alpine-integration.tar* ./target/openshell-vm-addon-nonroot-integration.tar*
           rm -rf "$HOME/Library/Application Support/openshell-build-image/vm-rootfs"

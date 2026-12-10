@@ -165,7 +165,7 @@ struct Cli {
     verbose: u8,
     #[arg(
         long,
-        help = "Copy a Containerfile describing the build to $HOME/Containerfile inside the image"
+        help = "Save the Containerfile inside the image at $HOME/Containerfile, or /tmp/Containerfile if the home directory is unwritable"
     )]
     copy_containerfile: bool,
     #[arg(
@@ -529,7 +529,7 @@ mod tests {
                 build.request_vm_path().as_deref(),
                 Some("/build/context/build-request.json")
             );
-            if containerfile.contains("COPY build-containerfile") {
+            if containerfile.contains("source=/build-containerfile") {
                 assert_eq!(
                     std::fs::read_to_string(build.context.join("build-containerfile"))?,
                     containerfile
@@ -805,7 +805,7 @@ mod tests {
                 assert_eq!(staged.exists(), self.0);
                 if self.0 {
                     assert_eq!(std::fs::read_to_string(staged)?, used);
-                    assert!(used.contains("COPY build-containerfile /tmp/build-containerfile"));
+                    assert!(used.contains("source=/build-containerfile"));
                 } else {
                     assert!(!used.contains("build-containerfile"));
                 }
@@ -1187,7 +1187,7 @@ mod tests {
         // The VM reads the Containerfile through the context share, so it must
         // have been written into the context directory before the VM booted.
         let cf = runner.containerfile();
-        assert!(cf.contains("RUN cp /tmp/build-containerfile \"$HOME/Containerfile\""));
+        assert!(cf.contains("cp /tmp/osbi-build-containerfile \"$destination\""));
         assert!(
             cf.contains("FROM ghcr.io/example/project:dev AS system"),
             "unexpected Containerfile: {cf}"

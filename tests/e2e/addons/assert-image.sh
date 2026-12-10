@@ -49,6 +49,7 @@ while test "$#" -gt 0; do
   env_name=$(printf '%s' "$fixture" | tr '[:lower:]-' '[:upper:]_')
   env | grep -Fx "OSBI_TEST_${env_name}=$variant" > /dev/null
 done
-actual_copies=$(grep '^COPY --from=ghcr.io/openkaiden/tests/' /root/Containerfile || true)
+test "$(stat -c '%u:%g' "$HOME/Containerfile")" = "$(id -u):$(id -g)"
+actual_copies=$(grep '^COPY --from=ghcr.io/openkaiden/tests/' "$HOME/Containerfile" || true)
 test "$actual_copies" = "$expected_copies"
-grep -Fx "FROM $expected_base AS system" /root/Containerfile > /dev/null
+grep -Fx "FROM $expected_base AS system" "$HOME/Containerfile" > /dev/null
