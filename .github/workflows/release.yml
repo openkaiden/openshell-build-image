@@ -87,25 +87,9 @@ jobs:
         if: matrix.use_cross == true
         run: cargo install cross --locked
 
-      # Only for the vm target. The compile guard in vm-runtime.yml runs the
-      # same install on every pull request, so a tap that stops publishing a
-      # bottle for this runner shows up there rather than in a release.
-      - name: Install VM build dependencies
+      - name: Install native VM build dependencies
         if: matrix.vm == true
-        run: |
-          brew tap libkrun/krun
-          brew trust libkrun/krun
-          brew install libkrun/krun/libkrun pkgconf llvm
-
-      - name: Set build environment
-        if: matrix.vm == true
-        run: |
-          PREFIX=$(brew --prefix)
-          # krun-sys generates its bindings with bindgen, which needs libclang.
-          LIBCLANG="$PREFIX/opt/llvm/lib"
-          echo "LIBCLANG_PATH=$LIBCLANG" >> "$GITHUB_ENV"
-          echo "DYLD_FALLBACK_LIBRARY_PATH=$LIBCLANG:$PREFIX/lib" >> "$GITHUB_ENV"
-          echo "PKG_CONFIG_PATH=$PREFIX/lib/pkgconfig" >> "$GITHUB_ENV"
+        run: brew install xz
 
       - name: Download rootfs
         if: matrix.vm == true
@@ -121,7 +105,11 @@ jobs:
       # the user building a filesystem for it first.
       - name: Build (vm)
         if: matrix.vm == true
-        run: cargo build --release --target ${{ matrix.target }} --features vm
+        run: |
+          make stage-vm-runtime
+          cargo build --release --target ${{ matrix.target }} --features vm
+          tar -czf target/${{ matrix.target }}/release/openshell-build-image-vm-notices.tar.gz \
+            -C target/vm-runtime/notices .
         env:
           OPENSHELL_BUILD_IMAGE_VM_ROOTFS_ARCHIVE: ${{ github.workspace }}/vm-rootfs.tar
 
@@ -205,7 +193,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: openshell-build-image-${{ matrix.target }}
-          path: target/${{ matrix.target }}/release/openshell-build-image${{ contains(matrix.target, 'windows') && '.exe' || '' }}
+          path: |
+            target/${{ matrix.target }}/release/openshell-build-image${{ contains(matrix.target, 'windows') && '.exe' || '' }}
+            target/${{ matrix.target }}/release/openshell-build-image-vm-notices.tar.gz
 
   release:
     needs: build

@@ -13,36 +13,33 @@ Use this skill when the task involves `--runtime vm`, libkrun, the build VM's ro
 
 How a VM build works, in one paragraph: the binary unpacks a Linux root filesystem (Alpine with `buildah` in it) that is compressed inside the executable, boots a microVM from it with libkrun, shares three directories into the VM over virtio-fs (the rootfs, the build context, the output directory), and runs `/usr/local/bin/vm-build` inside, which drives `buildah` and writes a flattened rootfs tarball back to the output directory.
 
-Four things must be true before a VM build can run:
-
-1. It is an **Apple Silicon Mac** — libkrun uses Apple's Hypervisor.framework.
-2. **libkrun, pkgconf, and LLVM are installed** (`brew install libkrun/krun/libkrun pkgconf llvm`) — the binary links against libkrun, and bindgen uses LLVM's libclang while compiling.
-3. The binary was **built with `--features vm`** (off by default; it links against libkrun).
-4. The binary was **signed with the hypervisor entitlement** — re-signed after every rebuild, since building clears the signature.
-
-Only the third is reported plainly; the others surface as libkrun errors, which the table at the end of this skill maps back to a cause.
-
-The root filesystem is not a fifth requirement: a release binary carries its own.
+The VM backend requires an Apple Silicon Mac running macOS 14 or later and a
+binary with the `vm` feature signed for Hypervisor.framework. The Apple Silicon
+release embeds libkrun, libkrunfw, and the guest rootfs.
 
 ## Instructions
 
-### Run a VM build
+### Run a VM build from source
+
+Install Xcode Command Line Tools, Rust, and `xz`. The staging script uses Rust's
+bundled Linux linker if `ld.lld` is absent from `PATH`. Install `lld` with
+Homebrew if your toolchain lacks it.
 
 ```bash
-export LIBCLANG_PATH="$(brew --prefix llvm)/lib"
-export DYLD_FALLBACK_LIBRARY_PATH="$LIBCLANG_PATH:$(brew --prefix)/lib"
-export PKG_CONFIG_PATH="$(brew --prefix)/lib/pkgconfig"
-
-cargo build --release --features vm
-
-codesign --sign - --entitlements entitlements.plist --force \
-  target/release/openshell-build-image
-
-DYLD_LIBRARY_PATH="$(brew --prefix)/lib" \
-  ./target/release/openshell-build-image --runtime vm -v myimage:latest
+brew install xz
+make build-vm
+./target/release/openshell-build-image --runtime vm --from docker.io/library/alpine:3.24 -v myimage:latest
 ```
 
-`DYLD_LIBRARY_PATH` is needed at **run** time because libkrun loads its kernel, `libkrunfw`, by name and no rpath covers Homebrew's directory.
+`make build-vm` stages the pinned libraries, builds with the VM feature, and
+signs the executable. For direct Cargo builds, run `make stage-vm-runtime` first.
+The staged pair lives in `target/vm-runtime`. Set
+`OPENSHELL_BUILD_IMAGE_VM_RUNTIME_DIR` to stage and embed from another directory.
+
+On first use, the binary verifies and extracts the embedded libraries under
+`~/Library/Application Support/openshell-build-image/vm-runtime/<digest>/`
+and loads them by absolute path. Both the embedded rootfs and `--vm-rootfs`
+use the same libraries.
 
 The result is a tarball, not an image in a local store — `./myimage-latest.tar` by default, or the path given to `--vm-output`. Check it the way CI does:
 
@@ -88,17 +85,12 @@ Edit `crates/vm-image-builder/vm-image/Containerfile` (what the VM contains) or 
 Test against it directly:
 
 ```bash
-./target/release/openshell-build-image --runtime vm --vm-rootfs ./vm-rootfs myimage:latest
+./target/release/openshell-build-image --runtime vm --from docker.io/library/alpine:3.24 --vm-rootfs ./vm-rootfs myimage:latest
 ```
 
-Embed it, which is what a release build does:
-
-```bash
-OPENSHELL_BUILD_IMAGE_VM_ROOTFS_ARCHIVE=$PWD/vm-rootfs.tar \
-  cargo build --release --features vm
-```
-
-The build prints `Embedded VM rootfs: <bytes>` when it picked the archive up, and a warning naming the variable when it did not. Re-sign after rebuilding.
+`make build-vm` embeds `vm-rootfs.tar` when it exists in the repository root.
+For direct Cargo builds, pass the archive path in
+`OPENSHELL_BUILD_IMAGE_VM_ROOTFS_ARCHIVE` and re-sign the result after rebuilding.
 
 ### Run the checks
 
@@ -106,7 +98,7 @@ The build prints `Embedded VM rootfs: <bytes>` when it picked the archive up, an
 
 ```bash
 cargo fmt --check && cargo clippy -- -D warnings && cargo test
-cargo clippy --workspace --features vm -- -D warnings && cargo test --workspace --features vm
+make check-vm
 ```
 
 ## Errors and what they mean
@@ -117,9 +109,9 @@ cargo clippy --workspace --features vm -- -D warnings && cargo test --workspace 
 | `VM builds are not available: libkrun requires macOS on Apple Silicon` | Wrong platform | Nothing to fix — the backend cannot run there |
 | `no VM rootfs is embedded in this build` | Built without `OPENSHELL_BUILD_IMAGE_VM_ROOTFS_ARCHIVE` | Pass `--vm-rootfs`, or rebuild with the variable set |
 | `VM rootfs '<path>': not a directory` / `missing /usr/local/bin/vm-build` | `--vm-rootfs` points somewhere that is not a build rootfs | Point it at a directory made by `make-rootfs.sh` |
-| `Couldn't find or load libkrunfw.5.dylib` | libkrun cannot find its kernel at run time | Set `DYLD_LIBRARY_PATH="$(brew --prefix)/lib"` |
+| `Couldn't find or load libkrunfw.5.dylib` | libkrun could not match the preloaded firmware by its install name | Restage the pinned pair and rebuild with `make build-vm` |
 | `libkrun call krun_start_enter failed` with no other output | Signature lacks the hypervisor entitlement, or the host is not bare metal | Re-run `codesign` with `entitlements.plist`; check `sysctl -n kern.hv_support` is `1` |
-| `failed to run custom build command for krun-sys` / `Library not loaded: @rpath/libclang.dylib` | bindgen cannot load libclang | Set `LIBCLANG_PATH` **and** `DYLD_FALLBACK_LIBRARY_PATH` as shown above |
+| `Run make stage-vm-runtime before building with VM support` | The pinned libraries are missing from the staging directory | Run `make build-vm` or stage the libraries before invoking Cargo |
 | The build dies out of memory inside the VM | `buildah` uses the `vfs` storage driver, which copies every layer | Raise `--vm-memory` (default 4096) |
 | `cannot start a VM from a process with N threads` | `KrunRunner::run` forks; that is only safe single-threaded | Do not spawn threads before the build |
 | `--vm-dns <addr> cannot be reached from inside the VM` | A loopback or link-local address means the VM, not the host | Pass the address the host's local resolver forwards to |
@@ -132,13 +124,16 @@ cargo clippy --workspace --features vm -- -D warnings && cargo test --workspace 
 | `src/main.rs` | `--vm-*` flags, `select_runtime` / `select_vm` / `vm_config` |
 | `src/vm_rootfs.rs` | Unpacking the embedded rootfs, and its cache |
 | `build.rs` | Compressing that rootfs into the binary at build time |
+| `crates/vm-image-builder/runtime/` | Release pins and staging script for the macOS dylibs |
+| `crates/vm-image-builder/build.rs` | Compresses the dylibs for Apple Silicon VM builds |
+| `crates/vm-image-builder/src/embedded_runtime.rs` | Verifies and extracts the embedded dylibs |
 | `crates/vm-image-builder/src/lib.rs` | `VmConfig`, `VmBuild`, `build()`, `build_with_request()`, the versioned JSON request, the `VmRunner` trait, `VmBuildError` |
 | `crates/vm-image-builder/src/dns.rs` | Discovering the host's nameservers to give the guest |
 | `crates/vm-image-builder/src/krun.rs` | The libkrun FFI calls, behind the `krun` feature |
 | `crates/vm-image-builder/vm-image/Containerfile` | What the build VM contains |
 | `crates/vm-image-builder/vm-image/vm-build` | What runs inside the VM; receives the staged request path, while the no-addon build still uses the generated Containerfile |
 | `crates/vm-image-builder/vm-image/make-rootfs.sh` | Builds the rootfs directory and tarball |
-| `.github/workflows/vm-runtime.yml` | The only CI that compiles and boots the VM backend |
+| `.github/workflows/vm-runtime.yml` | CI that compiles and boots the VM backend |
 
 ## Checklist for changing the build VM
 
