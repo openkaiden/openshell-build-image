@@ -16,7 +16,7 @@ The CLI accepts zero or more `--addon <IMAGE>` flags. Each addon is applied in a
 ### Step 1 — follow the data flow
 
 - `src/main.rs`: clap stores addon references in `Cli.addon: Vec<String>` and passes the complete request to the selected backend. `src/backend.rs` implements the four complete-build backends and the shared host pipeline. Preserve the full list, including duplicates and order.
-- `crates/addon-rules/src/addon.rs`: `AddonCatalog` parses OCI indexes and single manifests. `select()` matches the base platform and, when needed, libc. The descriptor annotation key is `ai.openkaiden.openshell-build-image.libc`.
+- `crates/addon-rules/src/addon.rs`: `AddonCatalog` parses OCI indexes and single manifests. `select()` matches the base platform and, when needed, libc. Use `ai.openkaiden.addon.libc` for new descriptors. The parser also accepts `ai.openkaiden.openshell-build-image.libc` and requires matching values if both keys appear.
 - `crates/addon-rules/src/containerfile.rs`: `ResolvedAddon` pins each selected manifest digest, reads `config.Env`, and emits its `COPY --from=<repository>@<digest> / /` and `ENV` instructions in order. Validate references and escape environment values before writing instructions.
 - `crates/addon-rules/src/libc.rs`: shared marker rules for host tar inspection and guest mounted-filesystem inspection.
 - `crates/vm-guest-helper/src/main.rs`: guest resolution using Skopeo for OCI metadata and Buildah for local images. The versioned request comes from `vm-image-builder`; `vm-build` runs the helper and exports the config sidecar.

@@ -137,6 +137,10 @@ later value replaces an earlier one. `PATH` is special: an addon value such as
 `ENV PATH="$PATH:/usr/local/bin"` in the build Containerfile. Multiple addon
 `PATH` values append in addon order, preserving the base image's existing paths.
 
+Use `ai.openkaiden.addon.libc` on OCI index descriptors to identify libc
+variants. Existing indexes with `ai.openkaiden.openshell-build-image.libc`
+remain supported. If a descriptor has both keys, their values must match.
+
 When a multi-libc addon needs base detection, a base with both glibc and musl
 loaders selects the musl variant. This preference does not establish which
 libc was installed first or guarantee that a compatibility shim supports every

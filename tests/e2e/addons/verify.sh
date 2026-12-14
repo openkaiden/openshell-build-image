@@ -23,7 +23,7 @@ if [[ $# -ne 1 ]]; then
 fi
 
 local_prefix=$1
-libc_annotation=ai.openkaiden.openshell-build-image.libc
+libc_annotation=ai.openkaiden.addon.libc
 
 for architecture in amd64 arm64; do
   image="$local_prefix-single-linux-$architecture:fixture"

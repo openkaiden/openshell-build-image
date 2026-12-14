@@ -16,7 +16,8 @@
 
 use serde_json::Value;
 
-pub const LIBC_ANNOTATION: &str = "ai.openkaiden.openshell-build-image.libc";
+pub const LIBC_ANNOTATION: &str = "ai.openkaiden.addon.libc";
+const LEGACY_LIBC_ANNOTATION: &str = "ai.openkaiden.openshell-build-image.libc";
 const OCI_INDEX: &str = "application/vnd.oci.image.index.v1+json";
 const DOCKER_INDEX: &str = "application/vnd.docker.distribution.manifest.list.v2+json";
 const OCI_MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
@@ -154,19 +155,31 @@ impl AddonCatalog {
             let platform = parse_platform(platform)?;
             let digest = required_str(descriptor, "digest")?;
             validate_digest(digest)?;
-            let libc = annotations
-                .and_then(|value| value.get(LIBC_ANNOTATION))
-                .map(|value| {
-                    value
-                        .as_str()
-                        .filter(|value| !value.is_empty())
-                        .ok_or_else(|| invalid("libc annotation must be a nonempty string"))
-                })
-                .transpose()?
-                .map(str::to_owned);
+            let read_libc = |key: &str| {
+                annotations
+                    .and_then(|value| value.get(key))
+                    .map(|value| {
+                        value
+                            .as_str()
+                            .filter(|value| !value.is_empty())
+                            .ok_or_else(|| {
+                                invalid(format!("libc annotation {key} must be a nonempty string"))
+                            })
+                    })
+                    .transpose()
+            };
+            let libc = read_libc(LIBC_ANNOTATION)?;
+            let legacy_libc = read_libc(LEGACY_LIBC_ANNOTATION)?;
+            if let (Some(libc), Some(legacy_libc)) = (libc, legacy_libc)
+                && libc != legacy_libc
+            {
+                return Err(invalid(format!(
+                    "conflicting libc annotations {LIBC_ANNOTATION} and {LEGACY_LIBC_ANNOTATION}"
+                )));
+            }
             variants.push(AddonVariant {
                 platform,
-                libc,
+                libc: libc.or(legacy_libc).map(str::to_owned),
                 digest: digest.to_owned(),
             });
         }
@@ -430,6 +443,70 @@ mod tests {
             catalog.select(&platform, Some("other")),
             Err(AddonError::NoMatchingVariant { .. })
         ));
+    }
+
+    #[test]
+    fn legacy_libc_annotation_selects_the_expected_variant() {
+        let mut glibc = descriptor("linux", "amd64", None, 1);
+        glibc["annotations"] = json!({LEGACY_LIBC_ANNOTATION: "glibc"});
+        let mut musl = descriptor("linux", "amd64", None, 2);
+        musl["annotations"] = json!({LEGACY_LIBC_ANNOTATION: "musl"});
+        let catalog = AddonCatalog::parse_index(&index(vec![glibc, musl])).unwrap();
+        let platform = Platform::new("linux", "amd64", None);
+        assert!(catalog.requires_base_libc());
+        assert_eq!(
+            catalog.select(&platform, Some("glibc")).unwrap().digest,
+            digest(1)
+        );
+        assert_eq!(
+            catalog.select(&platform, Some("musl")).unwrap().digest,
+            digest(2)
+        );
+    }
+
+    #[test]
+    fn matching_annotations_on_one_descriptor_can_accompany_either_key() {
+        let mut glibc = descriptor("linux", "arm64", Some("glibc"), 1);
+        glibc["annotations"][LEGACY_LIBC_ANNOTATION] = json!("glibc");
+        let mut legacy_musl = descriptor("linux", "arm64", None, 2);
+        legacy_musl["annotations"] = json!({LEGACY_LIBC_ANNOTATION: "musl"});
+        let musl = descriptor("linux", "amd64", Some("musl"), 3);
+        let catalog = AddonCatalog::parse_index(&index(vec![glibc, legacy_musl, musl])).unwrap();
+        for (arch, libc, number) in [
+            ("arm64", "glibc", 1),
+            ("arm64", "musl", 2),
+            ("amd64", "musl", 3),
+        ] {
+            let variant = catalog
+                .select(&Platform::new("linux", arch, None), Some(libc))
+                .unwrap();
+            assert_eq!(variant.digest, digest(number));
+        }
+    }
+
+    #[test]
+    fn conflicting_or_malformed_libc_annotations_are_rejected() {
+        for (key, value, expected) in [
+            (
+                LEGACY_LIBC_ANNOTATION,
+                json!("musl"),
+                "conflicting libc annotations",
+            ),
+            (
+                LEGACY_LIBC_ANNOTATION,
+                json!(null),
+                "must be a nonempty string",
+            ),
+            (LIBC_ANNOTATION, json!(""), "must be a nonempty string"),
+        ] {
+            let mut variant = descriptor("linux", "amd64", Some("glibc"), 1);
+            variant["annotations"][LEGACY_LIBC_ANNOTATION] = json!("glibc");
+            variant["annotations"][key] = value;
+            let error = AddonCatalog::parse_index(&index(vec![variant])).unwrap_err();
+            assert!(
+                matches!(error, AddonError::InvalidMetadata(reason) if reason.contains(expected))
+            );
+        }
     }
 
     #[test]

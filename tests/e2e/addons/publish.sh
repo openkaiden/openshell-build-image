@@ -97,7 +97,7 @@ for fixture in single-amd64 single-arm64 platforms platforms-libc; do
       ' "$work_dir/$fixture.published.json" > /dev/null
       ;;
     platforms-libc)
-      jq -e --arg key ai.openkaiden.openshell-build-image.libc '
+      jq -e --arg key ai.openkaiden.addon.libc '
         .mediaType == "application/vnd.oci.image.index.v1+json" and
         (.manifests | length) == 4 and
         (all(.manifests[];
