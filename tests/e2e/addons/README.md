@@ -40,10 +40,10 @@ runtime workflow rather than repeated in the OpenShell E2E job.
 Apple container builds use the OpenShell VM driver to run the exported image
 as a sandbox.
 
-The canonical OCI index descriptor annotation key for libc selection is
-`ai.openkaiden.openshell-build-image.libc`. The `platforms-libc` index uses
-`glibc` and `musl` values; the `platforms` index has no libc annotations. Addon
-selection code must use this exact key and these values.
+New `platforms-libc` fixtures set the OCI index descriptor annotation
+`ai.openkaiden.addon.libc` to `glibc` or `musl`. The pinned fixture in
+`refs.sh` uses the legacy key `ai.openkaiden.openshell-build-image.libc`, which
+the resolver also accepts. The `platforms` index has no libc annotations.
 
 | Fixture | Registry object | Variants |
 | --- | --- | --- |

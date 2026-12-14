@@ -718,7 +718,7 @@ mod tests {
                     "mediaType": "application/vnd.oci.image.manifest.v1+json",
                     "digest": digest,
                     "platform": {"os": "linux", "architecture": architecture},
-                    "annotations": {"ai.openkaiden.openshell-build-image.libc": libc}
+                    "annotations": {"ai.openkaiden.addon.libc": libc}
                 })
             })
             .collect();

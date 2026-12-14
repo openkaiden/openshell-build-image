@@ -26,7 +26,7 @@ script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 work_dir=$(mktemp -d "${TMPDIR:-/tmp}/osbi-addon-fixtures.XXXXXX")
 trap 'rm -rf -- "$work_dir"' EXIT
 local_prefix=$1
-libc_annotation=ai.openkaiden.openshell-build-image.libc
+libc_annotation=ai.openkaiden.addon.libc
 
 variant_tag() {
   local fixture=$1 architecture=$2 libc=$3
